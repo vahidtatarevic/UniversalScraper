@@ -30,7 +30,6 @@ services:
     env_file: .env
     environment:
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
-      BASE_URL: https://${DOMAIN}
     depends_on:
       migrate:
         condition: service_completed_successfully

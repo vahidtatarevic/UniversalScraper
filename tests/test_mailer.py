@@ -39,7 +39,7 @@ def configure_smtp(monkeypatch):
     monkeypatch.setattr(mailer, "SMTP_USER", "sender@example.com")
     monkeypatch.setattr(mailer, "SMTP_PASSWORD", "app-password")
     monkeypatch.setattr(mailer, "MAIL_FROM", None)
-    monkeypatch.setattr(mailer, "BASE_URL", "https://scraper.example.com")
+    monkeypatch.setattr(mailer, "FRONTEND_URL", "https://scraper.example.com")
 
 
 def test_sends_verification_link_over_smtp(monkeypatch):
@@ -53,7 +53,9 @@ def test_sends_verification_link_over_smtp(monkeypatch):
     message = smtp.sent[0]
     assert message["To"] == "user@example.com"
     assert message["From"] == "sender@example.com"
-    assert "https://scraper.example.com/verify?token=abc123" in message.get_content()
+    assert (
+        "https://scraper.example.com/verify-email?token=abc123" in message.get_content()
+    )
 
 
 def test_sends_from_mail_from_address_when_set(monkeypatch):
@@ -74,4 +76,19 @@ def test_prints_link_when_smtp_is_not_configured(monkeypatch, capsys):
     mailer.send_verification_email("user@example.com", "abc123")
 
     assert FakeSMTP.instances == []
-    assert "https://scraper.example.com/verify?token=abc123" in capsys.readouterr().out
+    assert (
+        "https://scraper.example.com/verify-email?token=abc123"
+        in capsys.readouterr().out
+    )
+
+
+def test_sends_password_reset_link_over_smtp(monkeypatch):
+    configure_smtp(monkeypatch)
+    mailer.send_password_reset_email("user@example.com", "abc123")
+
+    message = FakeSMTP.instances[0].sent[0]
+    assert message["To"] == "user@example.com"
+    assert (
+        "https://scraper.example.com/reset-password?token=abc123"
+        in message.get_content()
+    )

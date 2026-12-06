@@ -7,20 +7,30 @@ from google.auth.transport import requests as google_requests
 from google.oauth2 import id_token
 from sqlmodel import select
 
-from app.auth import create_token, decode_token, password_hash
+from app.auth import (
+    create_token,
+    decode_token,
+    decode_token_payload,
+    password_fingerprint,
+    password_hash,
+)
 from app.config import GOOGLE_CLIENT_ID
 from app.database import SessionDep
 from app.limiter import limiter
-from app.mailer import send_verification_email
+from app.mailer import send_password_reset_email, send_verification_email
 from app.models import (
+    ForgotPassword,
     GoogleLogin,
     ResendVerification,
+    ResetPassword,
+    TokenBody,
     User,
     UserCreate,
     UserIdentity,
 )
 
 VERIFY_TOKEN_MINUTES = 24 * 60
+RESET_TOKEN_MINUTES = 30
 
 router = APIRouter()
 
@@ -58,16 +68,16 @@ def send_verification_link(user, background_tasks):
     background_tasks.add_task(send_verification_email, user.email, token)
 
 
-@router.get("/verify")
+@router.post("/verify")
 @limiter.limit("10/minute")
-def verify_email(request: Request, token: str, session: SessionDep):
+def verify_email(request: Request, data: TokenBody, session: SessionDep):
     # One message for every failure, so the response never reveals whether
     # an account exists.
     invalid = HTTPException(
         status_code=400, detail="Invalid or expired verification link"
     )
     try:
-        username = decode_token(token, "verify")
+        username = decode_token(data.token, "verify")
     except jwt.InvalidTokenError:
         raise invalid
     user = session.exec(select(User).where(User.username == username)).first()
@@ -94,6 +104,48 @@ def resend_verification(
     if user and not user.is_verified:
         send_verification_link(user, background_tasks)
     return {"message": "If that account needs verification, a new link was sent"}
+
+
+@router.post("/forgot-password")
+@limiter.limit("3/hour")
+def forgot_password(
+    request: Request,
+    data: ForgotPassword,
+    session: SessionDep,
+    background_tasks: BackgroundTasks,
+):
+    user = session.exec(select(User).where(User.email == data.email)).first()
+    if user:
+        # The fingerprint ties the token to the current password, so the link
+        # stops working as soon as the password changes (single use).
+        token = create_token(
+            user.username,
+            purpose="reset",
+            minutes=RESET_TOKEN_MINUTES,
+            pwd=password_fingerprint(user.hashed_password),
+        )
+        background_tasks.add_task(send_password_reset_email, user.email, token)
+    # Same answer either way, so the response never reveals registered emails.
+    return {"message": "If that email is registered, a reset link was sent"}
+
+
+@router.post("/reset-password")
+@limiter.limit("5/minute")
+def reset_password(request: Request, data: ResetPassword, session: SessionDep):
+    invalid = HTTPException(status_code=400, detail="Invalid or expired reset link")
+    try:
+        payload = decode_token_payload(data.token, "reset")
+    except jwt.InvalidTokenError:
+        raise invalid
+    user = session.exec(select(User).where(User.username == payload["sub"])).first()
+    if not user or payload.get("pwd") != password_fingerprint(user.hashed_password):
+        raise invalid
+    user.hashed_password = password_hash.hash(data.new_password)
+    # Opening the emailed link proves the user owns the address.
+    user.is_verified = True
+    session.add(user)
+    session.commit()
+    return {"message": "Password has been reset"}
 
 
 @router.post("/login")

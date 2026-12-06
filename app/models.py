@@ -35,3 +35,16 @@ class GoogleLogin(SQLModel):
 
 class ResendVerification(SQLModel):
     email: EmailStr
+
+
+class TokenBody(SQLModel):
+    token: str
+
+
+class ForgotPassword(SQLModel):
+    email: EmailStr
+
+
+class ResetPassword(SQLModel):
+    token: str
+    new_password: str = Field(min_length=8, max_length=128)
