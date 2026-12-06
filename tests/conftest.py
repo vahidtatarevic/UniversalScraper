@@ -42,3 +42,14 @@ def reset_rate_limits():
     # Every test client shares one address, so start each test with a clean
     # rate-limit counter instead of inheriting hits from earlier tests.
     limiter.reset()
+
+
+@pytest.fixture
+def sent_reset_emails(monkeypatch):
+    sent = []
+    monkeypatch.setattr(
+        "app.routers.auth.send_password_reset_email",
+        lambda email, token: sent.append({"to": email, "token": token}),
+        raising=False,
+    )
+    return sent
